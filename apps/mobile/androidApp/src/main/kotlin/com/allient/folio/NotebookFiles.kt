@@ -117,25 +117,40 @@ internal class NotebookFiles(
         try {
             val document = PdfDocument()
             try {
-                note.pages.forEachIndexed { index, page ->
-                    val (width, height) = exportPageSize(note)
-                    val pdfPage = document.startPage(PdfDocument.PageInfo.Builder(width, height, index + 1).create())
-                    try { drawExportPage(pdfPage.canvas, note, page) }
-                    finally { document.finishPage(pdfPage) }
+                var pageNumber = 1
+                note.pages.forEach { page ->
+                    if (note.infiniteCanvas) pageNumber = CanvasExport(page, context.filesDir).writePdf(document, pageNumber)
+                    else {
+                        val (width, height) = exportPageSize(note)
+                        val pdfPage = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNumber++).create())
+                        try { drawExportPage(pdfPage.canvas, note, page) }
+                        finally { document.finishPage(pdfPage) }
+                    }
                 }
                 output.outputStream().use(document::writeTo)
             } finally { document.close() }
+        } catch (error: OutOfMemoryError) {
+            output.delete()
+            throw UserIoException(R.string.editor_error_export, "Not enough memory to export the PDF.", cause = error)
         } catch (error: Throwable) { output.delete(); throw error }
     }
 
     fun exportPng(note: Notebook, page: NotebookPage): File = exportFile(note.title, "png").also { output ->
-        val (width, height) = exportPageSize(note)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
-            drawExportPage(android.graphics.Canvas(bitmap), note, page)
-            output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            if (note.infiniteCanvas) {
+                output.outputStream().buffered().use { CanvasExport(page, context.filesDir).writePng(it) }
+            } else {
+                val (width, height) = exportPageSize(note)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    drawExportPage(android.graphics.Canvas(bitmap), note, page)
+                    output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                } finally { bitmap.recycle() }
+            }
+        } catch (error: OutOfMemoryError) {
+            output.delete()
+            throw UserIoException(R.string.editor_error_export, "Not enough memory to export the image.", cause = error)
         } catch (error: Throwable) { output.delete(); throw error }
-        finally { bitmap.recycle() }
     }
 
     /** A page as exports draw it, [scale] times their size. The caller recycles it. */
